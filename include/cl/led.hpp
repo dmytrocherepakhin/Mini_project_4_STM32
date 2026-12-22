@@ -1,13 +1,24 @@
 #pragma once
+#include <cstdint>
 #include "dl/gpio.hpp"
+#include "services/fsm_trace.hpp"
 
 class Led
 {
 public:
-    explicit Led(Gpio &gpio);
+    Led(Gpio &gpio, FsmTrace &trace);
 
-    void set(bool enabled); // Увімкнення або вимкнення світлодіодів
+    void set(bool enabled);
 
 private:
+    enum class State : uint8_t
+    {
+        Off,
+        On
+    };
+
     Gpio &gpio_;
+    FsmTrace &trace_;
+
+    State state_ = State::Off;
 };

@@ -1,7 +1,6 @@
 #include "stm32f4xx_hal.h"
 #include "config_board.hpp"
 #include "config_app.hpp"
-#include <cstdio>
 
 #include "dl/gpio.hpp"
 #include "dl/timer.hpp"
@@ -21,77 +20,80 @@
 #include "bl/engine.hpp"
 #include "bl/mirror.hpp"
 
+//------------------------------ new -------------------------------
+#include "dl/uart.hpp"
+#include "dl/i2c.hpp"
+#include "cl/rtc.hpp"
+#include "services/fsm_trace.hpp"
+#include "services/logger.hpp"
+
 // Драйвери DL
 Gpio gpio;
 Timer timer;
 Adc adc;
 EncoderDrv encoder_drv;
 Pwm pwm;
+FsmTrace fsm_trace;
 
 // Компоненти CL
-Button button_light(gpio, timer, BUTTON1_LIGHT_PIN, TIM_CHANNEL_1);
-Button button_motor(gpio, timer, BUTTON2_MOTOR_PIN, TIM_CHANNEL_2);
-Button button_mirror(gpio, timer, BUTTON3_ENCODER_PIN, TIM_CHANNEL_3);
+Button button_light(gpio, timer, BUTTON1_LIGHT_PIN,
+                    TIM_CHANNEL_1, fsm_trace, "BUTTON1");
+
+Button button_motor(gpio, timer, BUTTON2_MOTOR_PIN,
+                    TIM_CHANNEL_2, fsm_trace, "BUTTON2");
+
+Button button_mirror(gpio, timer, BUTTON3_ENCODER_PIN,
+                     TIM_CHANNEL_3, fsm_trace, "BUTTON3");
 
 Encoder encoder(encoder_drv);
 Servo servo(pwm);
 LightSensor light_sensor(adc);
 Potentiometer potentiometer(adc);
-Motor motor(pwm, timer);
-Led led(gpio);
+Motor motor(pwm, timer, fsm_trace);
+Led led(gpio, fsm_trace);
 
 // Компоненти BL
 Headlights headlights(light_sensor, led);
 Engine engine(potentiometer, motor);
 Mirror mirror(encoder, servo);
 
+//----------------------------- new ---------------------------------
+// I2C та RTC
+I2c i2c;
+Rtc rtc(i2c);
+
+HAL_StatusTypeDef rtc_status = HAL_ERROR;
+
 // Прапорці подій від переривань
-constexpr uint8_t EVENT_ADC =           0b00000001;
-constexpr uint8_t EVENT_ENCODER =       0b00000010;
-constexpr uint8_t EVENT_LIGHT_BUTTON =  0b00000100;
-constexpr uint8_t EVENT_MOTOR_BUTTON =  0b00001000;
+constexpr uint8_t EVENT_ADC = 0b00000001;
+constexpr uint8_t EVENT_ENCODER = 0b00000010;
+constexpr uint8_t EVENT_LIGHT_BUTTON = 0b00000100;
+constexpr uint8_t EVENT_MOTOR_BUTTON = 0b00001000;
 constexpr uint8_t EVENT_MIRROR_BUTTON = 0b00010000;
+
+//----------------------------- new ---------------------------------
+constexpr uint8_t EVENT_RTC_READ = 0b00100000;
+constexpr uint8_t EVENT_I2C_DONE = 0b01000000;
 
 volatile uint8_t pending_events = 0U;
 
-// UART
-UART_HandleTypeDef uart = {};
-char uart_buffer[80] = {};
-uint32_t last_uart_report_us = 0U;
-
-bool UART_Init()
+//------------------------------- new ------------------------------
+void postEvent(uint8_t event)
 {
-    __HAL_RCC_GPIOA_CLK_ENABLE();
-    __HAL_RCC_USART2_CLK_ENABLE();
+    uint32_t primask = __get_PRIMASK();
 
-    GPIO_InitTypeDef gpio_uart = {0};
-    gpio_uart.Pin = UART_TX_PIN;
-    gpio_uart.Mode = GPIO_MODE_AF_PP;
-    gpio_uart.Pull = GPIO_NOPULL;
-    gpio_uart.Speed = GPIO_SPEED_FREQ_LOW;
-    gpio_uart.Alternate = UART_TX_AF;
-
-    HAL_GPIO_Init(UART_TX_PORT, &gpio_uart);
-
-    uart.Instance = UART_INSTANCE;
-    uart.Init.BaudRate = 115200;
-    uart.Init.WordLength = UART_WORDLENGTH_8B;
-    uart.Init.StopBits = UART_STOPBITS_1;
-    uart.Init.Parity = UART_PARITY_NONE;
-    uart.Init.Mode = UART_MODE_TX;
-    uart.Init.HwFlowCtl = UART_HWCONTROL_NONE;
-    uart.Init.OverSampling = UART_OVERSAMPLING_16;
-
-    if (HAL_UART_Init(&uart) != HAL_OK)
-        return false;
-
-    HAL_NVIC_SetPriority(USART2_IRQn, 6, 0);
-    HAL_NVIC_EnableIRQ(USART2_IRQn);
-
-    return true;
+    __disable_irq();
+    pending_events |= event;
+    __set_PRIMASK(primask);
 }
 
-// Періодична діагностика UART
+// UART
+Uart uart;
+Logger logger(uart, fsm_trace);
+uint32_t last_uart_report_us = 0U;
+
+//------------------------------- new ------------------------------
+// Періодична діагностика
 void reportUart()
 {
     uint32_t now = timer.nowUs();
@@ -99,42 +101,29 @@ void reportUart()
     if (now - last_uart_report_us < UART_REPORT_PERIOD_US)
         return;
 
-    if (HAL_UART_GetState(&uart) != HAL_UART_STATE_READY)
-        return;
+    uint16_t duty =
+        potentiometer.filteredRaw() * 1000U / ADC_MAX;
 
-    uint16_t duty = potentiometer.filteredRaw() * 1000U / ADC_MAX;
+    logger.reportPeriodic({light_sensor.filteredRaw(),
+                           duty,
+                           servo.angle(),
+                           adc.vrefRaw(),
+                           adc.vddaMv(),
+                           headlights.enabled(),
+                           engine.enabled(),
+                           mirror.enabled()});
 
-    int length = std::snprintf(
-        uart_buffer,
-        sizeof(uart_buffer),
-        "Light: %u | PWM: %u.%u%% | Servo: %ld deg | B1: %s | B2: %s | B3: %s\r\n",
-        static_cast<unsigned>(light_sensor.filteredRaw()),
-        static_cast<unsigned>(duty / 10U),
-        static_cast<unsigned>(duty % 10U),
-        static_cast<long>(servo.angle()),
-        headlights.enabled() ? "ON" : "OFF",
-        engine.enabled() ? "ON" : "OFF",
-        mirror.enabled() ? "ON" : "OFF");
-
-    if (length < 0 || length >= static_cast<int>(sizeof(uart_buffer)))
-        return;
-    
-
-    if (HAL_UART_Transmit_IT(&uart,
-                             reinterpret_cast<uint8_t *>(uart_buffer),
-                             static_cast<uint16_t>(length)) == HAL_OK)
-    {
-        last_uart_report_us = now;
-    }
+    last_uart_report_us = now;
 }
 
 // Обробка завершеного короткого натискання
-void handleButtonEvent(Button &button, Button::InputEvent event,
+void handleButtonEvent(Button &button,
+                       Button::InputEvent event,
                        uint8_t event_flag)
 {
     if (button.onEvent(event) == Button::ButtonEvent::ShortPress)
     {
-        pending_events |= event_flag;
+        postEvent(event_flag);
     }
 }
 
@@ -143,16 +132,20 @@ int main()
     HAL_Init();
     gpio.init();
 
-    if (!UART_Init() ||
+    if (!uart.init() ||
         !timer.init() ||
         !pwm.init() ||
         !adc.init() ||
-        !encoder_drv.init())
+        !encoder_drv.init() ||
+        !i2c.init())
     {
         while (1)
         {
         }
     }
+
+    // Запуск першої транзакції RTC
+    rtc_status = rtc.init();
 
     while (1)
     {
@@ -161,6 +154,18 @@ int main()
         uint8_t events = pending_events;
         pending_events = 0U;
         __enable_irq();
+
+        //------------------------------- new -------------------------------
+        // Завершення транзакції I2C
+        if (events & EVENT_I2C_DONE)
+        {
+            rtc_status = rtc.onI2cComplete();
+            fsm_trace.setTime(rtc.time(), rtc.valid());
+        }
+
+        // Періодичне зчитування RTC
+        if (events & EVENT_RTC_READ)
+            rtc_status = rtc.requestRead();
 
         // Нові дані ADC
         if (events & EVENT_ADC)
@@ -186,6 +191,9 @@ int main()
         // Періодична діагностика UART
         reportUart();
 
+        // Обробка черги логування
+        logger.process();
+
         // Очікування наступного переривання
         __WFI();
     }
@@ -195,6 +203,14 @@ int main()
 extern "C" void SysTick_Handler(void)
 {
     HAL_IncTick();
+
+    static uint32_t rtc_ticks = 0U;
+
+    if (++rtc_ticks >= RTC_READ_PERIOD_US / 1000U)
+    {
+        rtc_ticks = 0U;
+        postEvent(EVENT_RTC_READ);
+    }
 }
 
 // Переривання кнопок
@@ -261,7 +277,7 @@ extern "C" void TIM3_IRQHandler(void)
 extern "C" void HAL_TIM_IC_CaptureCallback(TIM_HandleTypeDef *htim)
 {
     if (htim->Instance == ENCODER_TIMER)
-        pending_events |= EVENT_ENCODER;
+        postEvent(EVENT_ENCODER);
 }
 
 // Переривання DMA2 Stream0 — ADC1
@@ -273,11 +289,53 @@ extern "C" void DMA2_Stream0_IRQHandler(void)
 extern "C" void HAL_ADC_ConvCpltCallback(ADC_HandleTypeDef *hadc)
 {
     if (hadc->Instance == ADC1)
-        pending_events |= EVENT_ADC;
+        postEvent(EVENT_ADC);
 }
 
 // Переривання UART
 extern "C" void USART2_IRQHandler(void)
 {
-    HAL_UART_IRQHandler(&uart);
+    uart.handleIrq();
+}
+
+//------------------------------- new -------------------------------
+// Переривання DMA1 Stream6 — USART2 TX
+extern "C" void DMA1_Stream6_IRQHandler(void)
+{
+    uart.handleDmaIrq();
+}
+
+// Переривання I2C
+extern "C" void I2C1_EV_IRQHandler(void)
+{
+    i2c.handleEventIrq();
+}
+
+extern "C" void I2C1_ER_IRQHandler(void)
+{
+    i2c.handleErrorIrq();
+}
+
+// Завершення зчитування I2C
+extern "C" void HAL_I2C_MemRxCpltCallback(
+    I2C_HandleTypeDef *hi2c)
+{
+    if (i2c.onComplete(hi2c))
+        postEvent(EVENT_I2C_DONE);
+}
+
+// Завершення запису I2C
+extern "C" void HAL_I2C_MemTxCpltCallback(
+    I2C_HandleTypeDef *hi2c)
+{
+    if (i2c.onComplete(hi2c))
+        postEvent(EVENT_I2C_DONE);
+}
+
+// Помилка I2C
+extern "C" void HAL_I2C_ErrorCallback(
+    I2C_HandleTypeDef *hi2c)
+{
+    if (i2c.onError(hi2c))
+        postEvent(EVENT_I2C_DONE);
 }

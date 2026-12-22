@@ -1,5 +1,6 @@
 #include "dl/adc.hpp"
 #include "config_board.hpp"
+#include "config_app.hpp"
 
 bool Adc::init()
 {
@@ -46,7 +47,7 @@ bool Adc::init()
     handle_adc_.Init.ExternalTrigConvEdge = ADC_EXTERNALTRIGCONVEDGE_RISING;
     handle_adc_.Init.ExternalTrigConv = ADC_EXTERNALTRIGCONV_T2_TRGO;
     handle_adc_.Init.DataAlign = ADC_DATAALIGN_RIGHT;
-    handle_adc_.Init.NbrOfConversion = 2;
+    handle_adc_.Init.NbrOfConversion = 3;
     handle_adc_.Init.DMAContinuousRequests = ENABLE;
     handle_adc_.Init.EOCSelection = ADC_EOC_SEQ_CONV;
 
@@ -67,6 +68,14 @@ bool Adc::init()
     // Канал 2: потенціометр
     ch.Channel = POT_ADC_CHANNEL;
     ch.Rank = 2;
+
+    if (HAL_ADC_ConfigChannel(&handle_adc_, &ch) != HAL_OK)
+        return false;
+
+    // Канал 3: внутрішня опорна напруга VREFINT
+    ch.Channel = ADC_VREFINT_CHANNEL;
+    ch.Rank = 3;
+    ch.SamplingTime = ADC_VREFINT_SAMPLE_TIME;
 
     if (HAL_ADC_ConfigChannel(&handle_adc_, &ch) != HAL_OK)
         return false;
@@ -94,15 +103,10 @@ bool Adc::init()
     HAL_NVIC_EnableIRQ(DMA2_Stream0_IRQn);
 
     // Запуск DMA та очікування апаратних запусків ADC
-    if (HAL_ADC_Start_DMA(
-            &handle_adc_,
-            samples_,
-            2U) != HAL_OK)
-    {
+    if (HAL_ADC_Start_DMA(&handle_adc_, samples_, 3U) != HAL_OK)
         return false;
-    }
 
-    // Повідомлення лише після заповнення обох елементів
+    // Повідомлення лише після заповнення всіх трьох елементів
     __HAL_DMA_DISABLE_IT(&handle_dma_, DMA_IT_HT);
 
     // Запуск TIM2
@@ -122,10 +126,38 @@ void Adc::handleDmaIrq()
 
 uint16_t Adc::lightRaw() const
 {
-    return samples_[0];
+    const volatile uint32_t &value = samples_[0];
+    return value;
 }
 
 uint16_t Adc::potRaw() const
 {
-    return samples_[1];
+    const volatile uint32_t &value = samples_[1];
+    return value;
+}
+
+uint16_t Adc::vrefRaw() const
+{
+    const volatile uint32_t &value = samples_[2];
+    return value;
+}
+
+// Розрахунок фактичної напруги VDDA, мВ
+uint32_t Adc::vddaMv() const
+{
+    uint16_t raw = vrefRaw();
+
+    if (raw == 0U)
+        return 0U;
+
+    uint16_t cal =
+        *reinterpret_cast<const uint16_t *>(ADC_VREFINT_CAL_ADDR);
+
+    return ADC_VREFINT_CAL_VDDA_MV * cal / raw;
+}
+
+// Перетворення коду АЦП у фактичну напругу, мВ
+uint32_t Adc::rawToMv(uint16_t raw) const
+{
+    return static_cast<uint64_t>(raw) * vddaMv() / ADC_MAX;
 }

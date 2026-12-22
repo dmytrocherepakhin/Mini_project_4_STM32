@@ -11,33 +11,29 @@ void Headlights::toggle()
 {
     enabled_ = !enabled_;
 
-    if (!enabled_)
-    {
-        light_on_ = false;
+    if (enabled_)
+        updateLight();
+    else
         led_.set(false);
-    }
 }
 
 void Headlights::onSample()
 {
     sensor_.onSample();
 
-    if (!enabled_)
-        return;
+    if (enabled_)
+        updateLight();
+}
 
+// Гістерезис автоматичного освітлення
+void Headlights::updateLight()
+{
     uint16_t raw = sensor_.filteredRaw();
 
-    // Гістерезис автоматичного освітлення
-    if (!light_on_ && raw < DARKNESS_ON_BELOW)
-    {
-        light_on_ = true;
+    if (raw < DARKNESS_ON_BELOW)
         led_.set(true);
-    }
-    else if (light_on_ && raw > DAYLIGHT_OFF_ABOVE)
-    {
-        light_on_ = false;
+    else if (raw > DAYLIGHT_OFF_ABOVE)
         led_.set(false);
-    }
 }
 
 bool Headlights::enabled() const

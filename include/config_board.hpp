@@ -59,3 +59,31 @@
 #define SERVO_PWM_HZ 50U       // Частота керування сервоприводом
 #define MOTOR_PWM_HZ 1000U     // Частота керування двигуном
 #define ADC_SAMPLE_HZ 50U      // Частота вибірки аналогових сигналів
+
+//------------------------------------------ new --------------------------------------------
+
+// UART DMA
+#define UART_BAUD_RATE 115200U
+#define UART_TX_DMA_STREAM DMA1_Stream6
+#define UART_TX_DMA_CHANNEL DMA_CHANNEL_4
+#define UART_TX_DMA_IRQ DMA1_Stream6_IRQn
+#define UART_IRQ USART2_IRQn
+
+// I2C
+#define I2C_INSTANCE I2C1
+#define I2C_PORT GPIOB
+#define I2C_SCL_PIN GPIO_PIN_8
+#define I2C_SDA_PIN GPIO_PIN_9
+#define I2C_AF GPIO_AF4_I2C1
+#define I2C_CLOCK_HZ 100000U
+#define I2C_EV_IRQ I2C1_EV_IRQn
+#define I2C_ER_IRQ I2C1_ER_IRQn
+
+// RTC DS1307
+#define RTC_I2C_ADDRESS 0x68U
+
+// Внутрішнє джерело опорної напруги ADC
+#define ADC_VREFINT_CHANNEL ADC_CHANNEL_VREFINT
+#define ADC_VREFINT_CAL_ADDR 0x1FFF7A2AU
+#define ADC_VREFINT_CAL_VDDA_MV 3300U
+#define ADC_VREFINT_SAMPLE_TIME ADC_SAMPLETIME_480CYCLES

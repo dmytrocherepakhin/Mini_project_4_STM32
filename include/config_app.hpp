@@ -14,7 +14,19 @@ constexpr int32_t SERVO_START_ANGLE = 90;
 constexpr int32_t SERVO_MAX_ANGLE = 180;
 constexpr uint16_t SERVO_MIN_US = 500U;    // Тривалість імпульсу для кута 0°
 constexpr uint16_t SERVO_MAX_US = 2400U;    // Тривалість імпульсу для кута 180°
-constexpr uint16_t MOTOR_START_PERMIL = 1000U; // 0% — мінімальний PWM для запуску
-constexpr uint16_t MOTOR_MIN_PERMIL = 400U;   // 0% — мінімальний PWM для роботи
-constexpr uint32_t MOTOR_START_US = 500000U;     // 00 мс — тривалість пускового режиму
-constexpr uint32_t UART_REPORT_PERIOD_US = 500000U; // Період виведення UART — 500 мс
+constexpr uint16_t MOTOR_START_PERMIL = 1000U; // 100% — PWM для запуску
+constexpr uint16_t MOTOR_MIN_PERMIL = 400U;   // 40% — мінімальний PWM для роботи
+constexpr uint32_t MOTOR_START_US = 500000U;     // 500 мс — тривалість пускового режиму
+
+//------------------------------- new -------------------------------
+
+// Логування
+constexpr bool LOG_PERIODIC_ENABLED = true;
+constexpr bool LOG_FSM_ENABLED = true;
+constexpr uint32_t UART_REPORT_PERIOD_US = 1000000U; // Період виведення UART — 1 с
+constexpr uint16_t UART_TX_BUFFER_SIZE = 192U;
+constexpr uint16_t FSM_TRACE_QUEUE_SIZE = 64U;
+
+// RTC
+constexpr bool RTC_SET_TIME_FROM_BUILD = false; // true = встановлювати час RTC з часу компіляції
+constexpr uint32_t RTC_READ_PERIOD_US = 1000000U;

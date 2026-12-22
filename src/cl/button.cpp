@@ -1,16 +1,23 @@
 #include "cl/button.hpp"
 #include "config_app.hpp"
 
-Button::Button(Gpio &gpio, Timer &timer, uint16_t pin, uint32_t timerChannel)
+Button::Button(Gpio &gpio, Timer &timer, uint16_t pin,
+               uint32_t timerChannel, FsmTrace &trace,
+               const char *name)
     : gpio_(gpio),
       timer_(timer),
       pin_(pin),
-      timer_channel_(timerChannel)
+      timer_channel_(timerChannel),
+      trace_(trace),
+      name_(name)
 {
 }
 
 Button::ButtonEvent Button::onEvent(InputEvent event)
 {
+    const State previous_state = state_;
+    ButtonEvent result = ButtonEvent::None;
+
     if (event == InputEvent::TimerElapsed)
         timer_.disarm(timer_channel_);
 
@@ -96,12 +103,12 @@ Button::ButtonEvent Button::onEvent(InputEvent event)
         {
             if (!gpio_.buttonPressed(pin_))
             {
-                ButtonEvent result = state_ == State::DebounceReleaseLong
-                                         ? ButtonEvent::LongPress
-                                         : ButtonEvent::ShortPress;
+                result = state_ == State::DebounceReleaseLong
+                             ? ButtonEvent::LongPress
+                             : ButtonEvent::ShortPress;
 
                 state_ = State::Released;
-                return result;
+                break;
             }
 
             if (state_ == State::DebounceReleaseLong)
@@ -126,5 +133,49 @@ Button::ButtonEvent Button::onEvent(InputEvent event)
         break;
     }
 
-    return ButtonEvent::None;
+    // Логування переходів FSM та розпізнаних натискань
+    if (previous_state != state_)
+    {
+        const char *event_name =
+            event == InputEvent::Edge ? "Edge" : "TimerElapsed";
+
+        if (result == ButtonEvent::ShortPress)
+            event_name = "ShortPress";
+        else if (result == ButtonEvent::LongPress)
+            event_name = "LongPress";
+
+        trace_.push(name_,
+                    event_name,
+                    stateName(previous_state),
+                    stateName(state_));
+    }
+
+    return result;
+}
+
+// Отримання текстової назви стану FSM
+const char *Button::stateName(State state)
+{
+    switch (state)
+    {
+    case State::Released:
+        return "Released";
+
+    case State::DebouncePress:
+        return "DebouncePress";
+
+    case State::Pressed:
+        return "Pressed";
+
+    case State::LongPressed:
+        return "LongPressed";
+
+    case State::DebounceReleaseShort:
+        return "DebounceReleaseShort";
+
+    case State::DebounceReleaseLong:
+        return "DebounceReleaseLong";
+    }
+
+    return "Unknown";
 }
