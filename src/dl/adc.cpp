@@ -159,5 +159,5 @@ uint32_t Adc::vddaMv() const
 // Перетворення коду АЦП у фактичну напругу, мВ
 uint32_t Adc::rawToMv(uint16_t raw) const
 {
-    return static_cast<uint64_t>(raw) * vddaMv() / ADC_MAX;
+    return raw * vddaMv() / ADC_MAX;
 }
