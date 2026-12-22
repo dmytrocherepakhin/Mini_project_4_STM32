@@ -266,6 +266,7 @@ extern "C" void HAL_TIM_OC_DelayElapsedCallback(TIM_HandleTypeDef *htim)
         handleButtonEvent(button_mirror, Button::InputEvent::TimerElapsed, EVENT_MIRROR_BUTTON);
         break;
 
+    case HAL_TIM_ACTIVE_CHANNEL_4:
     case HAL_TIM_ACTIVE_CHANNEL_CLEARED:
         break;
     }
